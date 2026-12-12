@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Navbat</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#06241c;--card:#0c3328;--line:#1f4d3e;--gold:#d8b25a;--gold2:#f1d996;--text:#f4efe1;--mute:#9db5a9}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.5 Manrope,system-ui,sans-serif;padding:18px 16px calc(90px + env(safe-area-inset-bottom));max-width:560px;margin:auto}
+h1,h2,.big{font-family:Marcellus,Georgia,serif;font-weight:400}
+h1{font-size:28px;color:var(--gold2)}
+h2{font-size:20px;margin:26px 0 10px}
+small{color:var(--mute);display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.ticket{background:linear-gradient(120deg,var(--gold2),var(--gold));color:#1c1604;border:0;border-left:3px dashed var(--bg)}
+.ticket small{color:#4a3b0d}
+.big{font-size:21px}
+button{font:700 14px Manrope,sans-serif;border:1px solid var(--gold);background:var(--gold);color:#1c1604;border-radius:10px;padding:10px 14px;cursor:pointer}
+button.ghost{background:none;color:var(--gold2)}
+.ticket button{background:var(--bg);border-color:var(--bg);color:var(--gold2)}
+button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px;font:inherit;margin-bottom:10px;color-scheme:dark}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.stats .card{display:block;margin:0}
+.stats .big{color:var(--gold2)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;background:none;border-color:transparent;color:var(--mute)}
+nav button.on{border-color:var(--gold);color:var(--gold2)}
+#toast{position:fixed;left:16px;right:16px;bottom:84px;background:var(--text);color:#06241c;padding:12px;border-radius:10px;display:none}
+</style>
+</head>
+<body>
+<main id="app">Yuklanmoqda…</main>
+<nav id="nav" hidden></nav>
+<div id="toast" role="status"></div>
+<script>
+const tg=window.Telegram?.WebApp||{};
+tg.ready?.();tg.expand?.();
+if(tg.isVersionAtLeast?.('6.1')){tg.setHeaderColor('#06241c');tg.setBackgroundColor('#06241c')}
+let me,tab=0,open=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=n=>Number(n||0).toLocaleString('ru-RU')+' so‘m';
+const when=s=>{const[d,t]=s.split(' '),[y,m,day]=d.split('-');return `${day}.${m} ${['Yak','Dush','Sesh','Chor','Pay','Jum','Shan'][new Date(y,m-1,day).getDay()]} ${t}`};
+function toast(t){$('toast').textContent=t;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',3500)}
+async function api(path,method='GET',body){
+  const r=await fetch('/api'+path,{method,headers:{'X-Init-Data':tg.initData||'','Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(typeof d.detail=='string'?d.detail:'Xatolik yuz berdi. Qayta urinib ko‘ring.');
+  return d;
+}
+const ask=t=>new Promise(res=>tg.isVersionAtLeast?.('6.2')?tg.showConfirm(t,res):res(confirm(t)));
+const card=(title,sub,action='',cls='')=>`<div class="card ${cls}"><div><div class="big">${title}</div><small>${sub}</small></div>${action}</div>`;
+const btn=(label,act,id,cls='')=>`<button class="${cls}" data-a="${act}" data-id="${id}">${label}</button>`;
+const list=(items,fn,empty)=>items.length?items.map(fn).join(''):`<small>${empty}</small>`;
+const stats=r=>`<div class="stats">${[['Qaytarilgan daromad',money(r.refilled_sum)],['To‘ldirish darajasi',r.rate+'%'],['Kutilmoqda',money(r.pending_sum)],['Yo‘qotilgan',money(r.lost_sum)]].map(([a,b])=>`<div class="card"><small>${a}</small><div class="big">${b}</div></div>`).join('')}</div>`;
+const freedRow=act=>s=>card(when(s.start_at),`${esc(s.profession)}, ${esc(s.provider_name)}<br>${money(s.price)}`,act?btn('Band qilish','book',s.id):'','ticket');
+const bookingRow=b=>card(when(b.start_at),`${esc(b.profession)}, ${esc(b.provider_name)}<br>${b.client_name?esc(b.client_name)+' +'+esc(b.client_phone):money(b.price)}<br>${b.confirmed?'Qabul qilingan':'Usta javobi kutilmoqda'}`,b.client_name?'':btn('Bekor qilish','cancel',b.id,'ghost'));
+
+const views={
+client:[['Bo‘sh vaqt',()=>'<h2>Hozirgina bo‘shagan</h2>'+list(me.freed,freedRow(true),'Hozircha bekor qilingan vaqt yo‘q. Mutaxassislar bo‘limidan vaqt tanlang.')],
+ ['Mutaxassislar',()=>open?`<h2>${esc(open.p.profession)}, ${esc(open.p.first_name)}</h2>${btn('Orqaga','back',0,'ghost')} ${btn(open.subscribed?'Xabarni o‘chirish':'Bo‘shasa xabar bering','sub',open.p.user_id,'ghost')}<h2>Vaqtni tanlang</h2><div class="grid">${list(open.slots,s=>btn(when(s.start_at),'book',s.id),'Bo‘sh vaqt yo‘q. Xabarnomani yoqib qo‘ying.')}</div>`
+  :'<h2>Mutaxassislar</h2>'+list(me.providers,p=>card(esc(p.profession),`${esc(p.first_name)}, ${money(p.price)}<br>${p.open_count} ta bo‘sh vaqt`,btn('Tanlash','open',p.user_id)),'Hali mutaxassis yo‘q.')],
+ ['Bronlarim',()=>'<h2>Bronlarim</h2>'+list(me.bookings,bookingRow,'Faol bron yo‘q.')]],
+provider:[['Jadval',()=>'<h2>Jadvalim</h2>'+list(me.schedule,s=>s.status=='open'?card(when(s.start_at),'Bo‘sh',btn('O‘chirish','del',s.id,'ghost')):card(when(s.start_at),`${esc(s.client_name)} +${esc(s.client_phone)}<br>${s.confirmed?'Qabul qilingan':'Javobingiz kutilmoqda'}`,`<div>${s.confirmed?'':btn('Qabul qilish','accept',s.id+':'+s.client_id)+' '}${btn('Bekor qilish','reject',s.id+':'+s.client_id,'ghost')}</div>`),'Jadval bo‘sh. Vaqt qo‘shing.')],
+ ['Vaqt qo‘shish',()=>`<h2>Vaqt qo‘shish</h2><input id="d" type="date" aria-label="Sana"><input id="t" placeholder="10:00 11:00 14:30" aria-label="Vaqtlar">${btn('Vaqt qo‘shish','add',0)}`],
+ ['Daromad',()=>stats(me.revenue)+`<h2>Band vaqtlar</h2>${card(money(me.counts.income),`${me.counts.booked} / ${me.counts.total} vaqt band`)}`]],
+admin:[['Daromad',()=>stats(me.revenue)+'<h2>E’londagi vaqtlar</h2>'+list(me.freed,freedRow(false),'Ochiq e’lon yo‘q.')],
+ ['Bronlar',()=>'<h2>Oxirgi bronlar</h2>'+list(me.bookings,bookingRow,'Bron yo‘q.')],
+ ['Mutaxassislar',()=>`<h2>Admin qo‘shish</h2><input id="who" placeholder="Telefon (+998…) yoki Telegram ID" aria-label="Telefon yoki ID"><input id="pr" placeholder="Kasb (yangi bo‘lsa)" aria-label="Kasb"><input id="pc" type="number" placeholder="Narx, so‘m (yangi bo‘lsa)" aria-label="Narx">${btn('Admin qilish','addadmin',0)}<h2>Mutaxassislar</h2>`+list(me.providers,p=>card(esc(p.profession),`${esc(p.first_name)} +${esc(p.phone)}<br>${p.booked_slots} / ${p.total_slots} band`,p.approved?btn('Adminlikni olish','revoke',p.user_id,'ghost'):btn('Adminlik berish','grant',p.user_id)),'Mutaxassis yo‘q.')]]};
+
+function draw(){
+  const head=`<h1>Navbat</h1><small>Salom, ${esc(me.name)}</small>`;
+  $('nav').hidden=!me.role||(me.role=='provider'&&!me.approved);
+  if(!me.has_phone){$('app').innerHTML=head+`<h2>Raqamingizni tasdiqlang</h2>${btn('Raqamni yuborish','phone',0)}`;return}
+  if(!me.role){$('app').innerHTML=head+`<h2>Mijozmisiz?</h2>${btn('Mijoz sifatida kirish','client',0)}<h2>Xizmat ko‘rsatasizmi?</h2><input id="pr" placeholder="Kasb: Sartarosh" aria-label="Kasb"><input id="pc" type="number" placeholder="Narx, so‘m" aria-label="Narx">${btn('Usta sifatida kirish','provider',0,'ghost')}`;return}
+  $('app').innerHTML=head+(me.role=='provider'&&!me.approved?'<h2>Ruxsat kutilmoqda</h2><small>Super admin adminlik bergach, vaqt qo‘sha olasiz va buyurtmalar sizga keladi.</small>':views[me.role][tab][1]());
+  $('nav').innerHTML=views[me.role].map((v,i)=>btn(v[0],'tab',i,i==tab?'on':'')).join('');
+}
+async function load(){me=await api('/me');draw()}
+async function openProvider(id){open={p:me.providers.find(p=>p.user_id==id),...await api('/providers/'+id)}}
+async function act(a,id){
+  if(a=='tab'){tab=+id;open=null;return load()}
+  if(a=='back'){open=null;return draw()}
+  if(a=='open'){await openProvider(id);return draw()}
+  if(a=='sub'){await api(`/providers/${id}/subscribe`,'POST');await openProvider(id);return draw()}
+  if(a=='phone'){
+    if(!tg.requestContact)return toast('Botga /start yozib raqam yuboring.');
+    return tg.requestContact(ok=>{if(ok){let n=0;const i=setInterval(async()=>{await load();if(me.has_phone||++n>8)clearInterval(i)},1000)}});
+  }
+  if(a=='client'||a=='provider')await api('/register','POST',{role:a,profession:$('pr').value,price:+$('pc').value});
+  if(a=='grant'||a=='revoke'){if(!await ask(a=='grant'?'Adminlik berilsinmi?':'Adminlik olib qo‘yilsinmi?'))return;await api(`/providers/${id}/admin?on=${a=='grant'}`,'POST');toast('Saqlandi')}
+  if(a=='addadmin'){await api('/admins','POST',{who:$('who').value,profession:$('pr').value,price:+$('pc').value});toast('Admin qilindi')}
+  if(a=='accept'||a=='reject'){if(a=='reject'&&!await ask('Bron bekor qilinsinmi? Bu vaqt yopiladi.'))return;const[sid,cid]=id.split(':');await api(`/bookings/${sid}/${a}?client_id=${cid}`,'POST');toast(a=='accept'?'Qabul qilindi':'Bekor qilindi')}
+  if(a=='book'){if(!await ask('Shu vaqtni band qilasizmi?'))return;await api(`/slots/${id}/book`,'POST');toast('Bron tasdiqlandi');open=null}
+  if(a=='cancel'){if(!await ask('Bron bekor qilinsinmi? Vaqt boshqalarga taklif qilinadi.'))return;await api(`/slots/${id}/cancel`,'POST');toast('Bron bekor qilindi')}
+  if(a=='del'){if(!await ask('Vaqt o‘chirilsinmi?'))return;await api('/slots/'+id,'DELETE');toast('Vaqt o‘chirildi')}
+  if(a=='add'){const r=await api('/slots','POST',{date:$('d').value,times:$('t').value});toast(`${r.added} ta vaqt qo‘shildi`+(r.errors.length?'. '+r.errors.join('; '):''));tab=0}
+  await load();
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  b.disabled=true;
+  try{await act(b.dataset.a,b.dataset.id)}catch(err){toast(err.message);load().catch(()=>{})}
+  b.disabled=false;
+});
+load().catch(e=>$('app').textContent=e.message);
+// yangi bo'shagan vaqtlar o'zi chiqadi
+setInterval(()=>{if(me?.role&&!open&&![...document.querySelectorAll('input')].some(i=>i.value)&&!(me.role=='provider'&&tab==1))load().catch(()=>{})},10000);
+</script>
+</body>
+</html>
